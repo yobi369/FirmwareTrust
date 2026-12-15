@@ -196,6 +196,15 @@ begin
   values(org_a,project_a,'production-baseline',1,
     '{"require_signed_manifest":true,"require_sbom":true,"require_complete_sbom_scan":true,"block_on_critical":true,"max_high_findings":0,"min_approvals":1}'::jsonb,
     true,owner_id);
+  -- Policy versions are immutable after creation; changes require a new version.
+  begin
+    update public.release_policies set rules='{"min_approvals":0}'::jsonb
+    where organization_id=org_a and project_id=project_a and name='production-baseline';
+    raise exception 'FAIL: an existing release policy version was modified';
+  exception when raise_exception then
+    if sqlerrm like 'FAIL:%' then raise; end if;
+    if sqlerrm not like '%policy versions are immutable%' then raise; end if;
+  end;
   if (public.evaluate_release_policy(release_a)->>'decision') <> 'block' then
     raise exception 'FAIL: policy evaluator did not block a release missing signature, completed scan and independent approval evidence';
   end if;
@@ -204,6 +213,27 @@ begin
   if not exists(select 1 from public.releases where id=release_a and status='pending_approval' and policy_id is not null) then
     raise exception 'FAIL: release review request did not pin a policy version';
   end if;
+
+  -- The release author cannot approve their own release, even as organization owner.
+  begin
+    perform public.submit_release_approval(release_a,'approved','Author self-approval must be rejected');
+    raise exception 'FAIL: release author approved their own release';
+  exception when raise_exception then
+    if sqlerrm like 'FAIL:%' then raise; end if;
+    if sqlerrm not like '%Release authors cannot approve their own releases%' then raise; end if;
+  end;
+
+  -- A viewer cannot create an approval decision.
+  insert into public.organization_memberships(organization_id,user_id,role)
+  values(org_a,outsider_id,'viewer');
+  perform set_config('request.jwt.claim.sub',outsider_id::text,true);
+  begin
+    perform public.submit_release_approval(release_a,'approved','Viewer approval must be rejected');
+    raise exception 'FAIL: viewer submitted a release approval';
+  exception when raise_exception then
+    if sqlerrm like 'FAIL:%' then raise; end if;
+    if sqlerrm not like '%Not authorized to review releases%' then raise; end if;
+  end;
 
   insert into public.organization_memberships(organization_id,user_id,role)
   values(org_a,reviewer_user_id,'security_analyst');
