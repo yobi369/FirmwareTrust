@@ -24,6 +24,7 @@ Deno.serve(async(req)=>{
   const route=url.pathname.split("/").filter(Boolean).at(-1)||"";
   if(!["releases","keys","audit","sboms"].includes(route))return respond({error:"Supported routes: /releases, /keys, /audit and /sboms"},404);
   if(req.method==="POST"&&!["releases","sboms"].includes(route))return respond({error:"POST is supported only for /releases and /sboms"},405);
+  if(req.method==="GET"&&route==="sboms")return respond({error:"GET is not supported for /sboms"},405);
 
   const authorization=req.headers.get("authorization")||"";
   const bearerToken=extractBearerApiToken(authorization);
