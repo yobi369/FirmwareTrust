@@ -1,4 +1,4 @@
-import { apiTokenAllows, hashApiToken, type ApiTokenRecord } from "./api_tokens.ts";
+import { apiTokenAllows, extractBearerApiToken, hashApiToken, type ApiTokenRecord } from "../_shared/api_tokens.ts";
 import { verifyEd25519Manifest } from "./verification.ts";
 
 const corsHeaders={
@@ -26,8 +26,9 @@ Deno.serve(async(req)=>{
   if(req.method==="POST"&&!["releases","sboms"].includes(route))return respond({error:"POST is supported only for /releases and /sboms"},405);
 
   const authorization=req.headers.get("authorization")||"";
-  const tokenMatch=authorization.match(/^Bearer (ft_live_[A-Za-z0-9_-]{43})$/);
-  if(!tokenMatch)return respond({error:"A valid FirmwareTrust API bearer token is required"},401);
+  const bearerToken=extractBearerApiToken(authorization);
+  if(!bearerToken)return respond({error:"A valid FirmwareTrust API bearer token is required"},401);
+
 
   const supabaseUrl=Deno.env.get("SUPABASE_URL");
   const publishableKey=defaultKey(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS"));
@@ -50,7 +51,7 @@ Deno.serve(async(req)=>{
     const requiredScope=req.method==="POST"?(route==="releases"?"releases:write":"sboms:write"):route==="releases"?"releases:read":route==="keys"?"keys:read":"audit:read";
     const authResponse=await fetch(supabaseUrl+"/rest/v1/rpc/verify_api_token",{
       method:"POST",headers:publicHeaders,
-      body:JSON.stringify({raw_token:tokenMatch[1],required_scope:requiredScope,target_project:projectId||null})
+      body:JSON.stringify({raw_token:bearerToken,required_scope:requiredScope,target_project:projectId||null})
     });
     const authResult=await jsonResponse(authResponse);
     if(!authResult.ok){
@@ -60,7 +61,7 @@ Deno.serve(async(req)=>{
     const verified=authResult.value as {token_id:string;organization_id:string;created_by:string;scopes:string[];project_ids:string[];expires_at:string};
     const claims:ApiTokenRecord={id:verified.token_id,organization_id:verified.organization_id,created_by:verified.created_by,
       scopes:verified.scopes,project_ids:verified.project_ids,expires_at:verified.expires_at,revoked_at:null};
-    if(!apiTokenAllows(claims,tokenMatch[1],claims.organization_id,projectId||"",requiredScope)){
+    if(!apiTokenAllows(claims,bearerToken,claims.organization_id,projectId||"",requiredScope)){
       return respond({error:"API token scope or project access denied"},403);
     }
     if(req.method==="POST"&&route==="sboms"){
@@ -68,7 +69,7 @@ Deno.serve(async(req)=>{
       if(body.organization_id&&body.organization_id!==claims.organization_id)return respond({error:"Organization does not match the API token"},403);
       const upstream=await fetch(supabaseUrl+"/functions/v1/ingest-sbom",{
         method:"POST",
-        headers:{apikey:publishableKey,Authorization:"Bearer "+tokenMatch[1],"Content-Type":"application/json"},
+        headers:{apikey:publishableKey,Authorization:"Bearer "+bearerToken,"Content-Type":"application/json"},
         body:JSON.stringify({...body,organization_id:claims.organization_id})
       });
       const result=await jsonResponse(upstream);
@@ -159,7 +160,7 @@ Deno.serve(async(req)=>{
     catch{return respond({error:"Manifest Ed25519 signature material is malformed"},422);}
     if(!verification.valid)return respond({error:"Manifest Ed25519 signature verification failed"},422);
 
-    const tokenHash=await hashApiToken(tokenMatch[1]);
+    const tokenHash=await hashApiToken(bearerToken);
     const registration=await fetch(supabaseUrl+"/rest/v1/rpc/register_verified_release_with_token",{
       method:"POST",headers:serviceHeaders,
       body:JSON.stringify({
