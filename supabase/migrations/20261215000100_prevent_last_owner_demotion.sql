@@ -13,12 +13,11 @@ declare
   remaining_owners integer;
   creator uuid;
 begin
-  select role into actor_role
-  from public.organization_memberships
-  where organization_id = coalesce(new.organization_id, old.organization_id)
-    and user_id = auth.uid();
-
   if tg_op = 'INSERT' then
+    select role into actor_role
+    from public.organization_memberships
+    where organization_id = new.organization_id
+      and user_id = auth.uid();
     if actor_role is null then
       select created_by into creator
       from public.organizations
@@ -36,6 +35,11 @@ begin
     return new;
 
   elsif tg_op = 'UPDATE' then
+    select role into actor_role
+    from public.organization_memberships
+    where organization_id = old.organization_id
+      and user_id = auth.uid();
+
     if old.role = 'owner' and actor_role is distinct from 'owner' then
       raise exception 'Only an owner may modify an owner membership';
     end if;
@@ -65,6 +69,11 @@ begin
     return new;
 
   elsif tg_op = 'DELETE' then
+    select role into actor_role
+    from public.organization_memberships
+    where organization_id = old.organization_id
+      and user_id = auth.uid();
+
     if old.role = 'owner' and actor_role is distinct from 'owner' then
       raise exception 'Only an owner may remove an owner membership';
     end if;
