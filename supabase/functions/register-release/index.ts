@@ -1,5 +1,5 @@
 import { verifyEd25519Manifest } from "./verification.ts";
-import { apiTokenAllows, hashApiToken, type ApiTokenRecord } from "./api_tokens.ts";
+import { apiTokenAllows, extractBearerApiToken, hashApiToken, type ApiTokenRecord } from "./api_tokens.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -89,8 +89,8 @@ Deno.serve(async (request: Request) => {
       if (!user?.id) return respond({ error: "Authenticated user identity is unavailable" }, 401);
       actorId = user.id;
     } else {
-      const bearerToken = authorization.replace(/^Bearer\\s+/i, "");
-      if (!bearerToken.startsWith("ft_live_")) return respond({ error: "Authentication required" }, 401);
+      const bearerToken = extractBearerApiToken(authorization);
+      if (!bearerToken) return respond({ error: "Authentication required" }, 401);
       const tokenHash = await hashApiToken(bearerToken);
       apiTokenHash = tokenHash;
       const tokenQuery = new URLSearchParams({
