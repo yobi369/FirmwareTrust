@@ -61,6 +61,23 @@ begin
     raise exception 'FAIL: creator did not become first owner';
   end if;
 
+  -- The sole owner must not be able to demote themselves and strand the organization.
+  begin
+    update public.organization_memberships
+    set role='admin'
+    where organization_id=org_a and user_id=owner_id;
+    raise exception 'FAIL: the last organization owner was allowed to demote themselves';
+  exception when raise_exception then
+    if sqlerrm like 'FAIL:%' then raise; end if;
+    if sqlerrm not like '%must retain at least one owner%' then raise; end if;
+  end;
+  if not exists(
+    select 1 from public.organization_memberships
+    where organization_id=org_a and user_id=owner_id and role='owner'
+  ) then
+    raise exception 'FAIL: rejected owner demotion changed the membership role';
+  end if;
+
   insert into public.projects(organization_id,name,slug,created_by)
   values(org_a,'FirmwareTrust Test Project','ft-test-project',owner_id)
   returning id into project_a;
