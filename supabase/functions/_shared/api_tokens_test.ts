@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { apiTokenAllows, hashApiToken, type ApiTokenRecord } from "./api_tokens.ts";
+import { apiTokenAllows, extractBearerApiToken, hashApiToken, type ApiTokenRecord } from "./api_tokens.ts";
 
 const secret = "ft_live_0123456789abcdefghijklmnopqrstuv";
 const base: ApiTokenRecord = {
@@ -41,4 +41,18 @@ Deno.test("API token rejects revoked and expired credentials", () => {
 Deno.test("API token rejects malformed prefixes and missing scopes", () => {
   assertEquals(apiTokenAllows(base, "not-a-token", "org-a", "project-a", "releases:write"), false);
   assertEquals(apiTokenAllows({ ...base, scopes: [] }, secret, "org-a", "project-a", "releases:write"), false);
+});
+
+const validBearerToken = "ft_live_" + "a".repeat(43);
+
+Deno.test("extracts valid API bearer tokens with standard whitespace and case handling", () => {
+  assertEquals(extractBearerApiToken("Bearer " + validBearerToken), validBearerToken);
+  assertEquals(extractBearerApiToken("bearer   " + validBearerToken), validBearerToken);
+});
+
+Deno.test("rejects malformed API bearer token headers", () => {
+  assertEquals(extractBearerApiToken(validBearerToken), null);
+  assertEquals(extractBearerApiToken("Bearer ordinary-token"), null);
+  assertEquals(extractBearerApiToken("Bearer " + validBearerToken.slice(0, -1)), null);
+  assertEquals(extractBearerApiToken("Bearer " + validBearerToken + " extra"), null);
 });
