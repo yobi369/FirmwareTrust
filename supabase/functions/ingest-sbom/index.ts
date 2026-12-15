@@ -32,7 +32,7 @@ Deno.serve(async (request: Request) => {
   if (request.method !== "POST") return respond({ error: "Method not allowed" }, 405);
   const authorization = request.headers.get("authorization") || "";
   const apiToken = extractBearerApiToken(authorization);
-  if (!apiTokenMatch && !/^Bearer\s+\S+$/i.test(authorization)) return respond({ error: "Authentication required" }, 401);
+  if (!apiToken && !/^Bearer\s+\S+$/i.test(authorization)) return respond({ error: "Authentication required" }, 401);
   const length = Number(request.headers.get("content-length") || "0");
   if (length > 6 * 1024 * 1024) return respond({ error: "SBOM upload exceeds the 6 MB request limit" }, 413);
   let body: any;
