@@ -214,6 +214,22 @@ begin
     raise exception 'FAIL: release review request did not pin a policy version';
   end if;
 
+  begin
+    perform public.publish_release(release_a);
+    raise exception 'FAIL: a release pending approval was published';
+  exception when raise_exception then
+    if sqlerrm like 'FAIL:%' then raise; end if;
+    if sqlerrm not like '%Only an approved release can be published%' then raise; end if;
+  end;
+
+  begin
+    update public.releases set status='published' where id=release_a;
+    raise exception 'FAIL: direct status update published a release awaiting approval';
+  exception when raise_exception then
+    if sqlerrm like 'FAIL:%' then raise; end if;
+    if sqlerrm not like '%Unsupported release status transition%' then raise; end if;
+  end;
+
   -- The release author cannot approve their own release, even as organization owner.
   begin
     perform public.submit_release_approval(release_a,'approved','Author self-approval must be rejected');
