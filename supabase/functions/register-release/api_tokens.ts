@@ -8,6 +8,11 @@ export interface ApiTokenRecord {
   revoked_at: string | null;
 }
 
+export function extractBearerApiToken(authorization: string): string | null {
+  const match = authorization.match(/^Bearer\\s+(ft_live_[A-Za-z0-9_-]{43})$/i);
+  return match?.[1] ?? null;
+}
+
 export async function hashApiToken(secret: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
