@@ -9,7 +9,7 @@ export interface ApiTokenRecord {
 }
 
 export function extractBearerApiToken(authorization: string): string | null {
-  const match = authorization.match(/^Bearer\\s+(ft_live_[A-Za-z0-9_-]{43})$/i);
+  const match = authorization.match(/^Bearer\s+(ft_live_[A-Za-z0-9_-]{43})$/i);
   return match?.[1] ?? null;
 }
 
