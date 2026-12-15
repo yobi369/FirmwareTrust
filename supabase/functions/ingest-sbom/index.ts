@@ -1,4 +1,4 @@
-import { hashApiToken } from "./api_tokens.ts";
+import { extractBearerApiToken, hashApiToken } from "../_shared/api_tokens.ts";
 import { affectedRange, deduplicateComponents, normalizeCycloneDx, normalizeSpdx, purlHasVersion, severityOf } from "./sbom.ts";
 
 const corsHeaders = {
@@ -31,7 +31,7 @@ Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (request.method !== "POST") return respond({ error: "Method not allowed" }, 405);
   const authorization = request.headers.get("authorization") || "";
-  const apiTokenMatch = authorization.match(/^Bearer (ft_live_[A-Za-z0-9_-]{43})$/);
+  const apiToken = extractBearerApiToken(authorization);
   if (!apiTokenMatch && !/^Bearer\s+\S+$/i.test(authorization)) return respond({ error: "Authentication required" }, 401);
   const length = Number(request.headers.get("content-length") || "0");
   if (length > 6 * 1024 * 1024) return respond({ error: "SBOM upload exceeds the 6 MB request limit" }, 413);
@@ -63,7 +63,6 @@ Deno.serve(async (request: Request) => {
   const publicHeaders = { apikey: publishableKey, Authorization: "Bearer " + publishableKey, "Content-Type": "application/json" };
   let headers: Record<string,string>;
   let actorId: string;
-  const apiToken = apiTokenMatch?.[1] ?? null;
   const apiTokenMode = apiToken !== null;
   try {
     if (apiToken) {
