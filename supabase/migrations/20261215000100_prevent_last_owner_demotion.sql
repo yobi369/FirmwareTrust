@@ -47,6 +47,10 @@ begin
     -- A role downgrade or organization transfer must not strand the old org.
     if old.role = 'owner'
        and (new.role <> 'owner' or new.organization_id <> old.organization_id) then
+      -- Serialize owner-removal checks so concurrent demotions/deletions
+      -- cannot both observe the other owner and leave the organization empty.
+      perform pg_advisory_xact_lock(hashtextextended(old.organization_id::text, 0));
+
       select count(*) into remaining_owners
       from public.organization_memberships
       where organization_id = old.organization_id
@@ -66,6 +70,9 @@ begin
     end if;
 
     if old.role = 'owner' then
+      -- Use the same per-organization lock as the UPDATE path.
+      perform pg_advisory_xact_lock(hashtextextended(old.organization_id::text, 0));
+
       select count(*) into remaining_owners
       from public.organization_memberships
       where organization_id = old.organization_id
