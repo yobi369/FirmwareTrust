@@ -9,16 +9,11 @@
 revoke all privileges on all tables in schema public from anon;
 revoke all privileges on all sequences in schema public from anon;
 
--- Supabase currently has permissive defaults for objects created by both
--- migration-owner roles. Remove anonymous table/sequence grants for future
--- objects as well, so newly added tables do not silently become Data API
--- reachable by anon.
-alter default privileges for role supabase_admin in schema public
-  revoke all on tables from anon;
+-- Application migrations execute as postgres, so tighten the defaults for
+-- that object-creating role. The separate Supabase-managed supabase_admin
+-- default ACL is not modified here because the migration role is not a member
+-- of supabase_admin; application migrations should continue to run as postgres.
 alter default privileges for role postgres in schema public
   revoke all on tables from anon;
-
-alter default privileges for role supabase_admin in schema public
-  revoke all on sequences from anon;
 alter default privileges for role postgres in schema public
   revoke all on sequences from anon;
