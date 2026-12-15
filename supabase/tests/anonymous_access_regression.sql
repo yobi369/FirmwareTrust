@@ -1,4 +1,4 @@
--- Run after applying 20261215000200_revoke_anonymous_table_access.sql.
+-- Run after applying migrations 20261215000200 and 20261215000300.
 -- Verifies that anon retains the scoped token RPC but has no direct access to
 -- application tables or sequences in the public schema.
 
