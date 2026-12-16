@@ -134,3 +134,40 @@ the `enterprise_rls_integration.sql` suite as a separate required check.
 - Do not disable triggers, RLS, or authorization checks.
 - If no local database is already available, do not create paid infrastructure for
   this test. The existing Python/Deno CI checks remain independent.
+
+
+## End-to-end registration race harness
+
+For the stronger test, use
+`scripts/test_registration_concurrency.sh`. Unlike the manual lock smoke test above,
+this invokes the real `public.register_verified_release` RPC in a second session
+while the first session holds the relevant row lock.
+
+It requires a disposable local database with the branch migrations applied, a
+disposable organization/project, an owner actor, and a **project-scoped active
+Ed25519 test key**. The harness performs two cases:
+
+1. It locks the actor's membership row, then registers a release. Registration must
+   wait and then commit with an attestation.
+2. It locks and revokes the test signing key in an uncommitted transaction, then
+   attempts registration. Registration must wait, re-check the key state, reject the
+   attestation, and roll back the release row.
+
+Set these variables before running:
+
+```bash
+export FT_TEST_DATABASE_URL='postgresql://...'
+export FT_TEST_ORG_ID='...'
+export FT_TEST_PROJECT_ID='...'
+export FT_TEST_ACTOR_ID='...'
+export FT_TEST_KEY_ID='...'
+export FT_TEST_KEY_FINGERPRINT='0123456789abcdef'
+export FT_TEST_ARTIFACT_SHA256='64-character-hex-digest'
+export FT_TEST_MANIFEST_SHA256='64-character-hex-digest'
+export FT_TEST_SIGNATURE_SHA256='64-character-hex-digest'
+bash scripts/test_registration_concurrency.sh
+```
+
+The key is intentionally revoked by the second test. Create a fresh disposable key
+before rerunning the harness. The script writes two release rows in the disposable
+database for its test scenarios. Never run it against production.
