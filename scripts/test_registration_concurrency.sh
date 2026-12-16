@@ -30,16 +30,16 @@ done
 [[ "$FT_TEST_KEY_FINGERPRINT" =~ $fp_re ]] || { echo "FT_TEST_KEY_FINGERPRINT must be 16 hex characters" >&2; exit 2; }
 
 # Refuse remote database URLs: this destructive test is for localhost only.
-if [[ ! "$FT_TEST_DATABASE_URL" =~ @(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?/ ]]; then
+if [[ ! "$FT_TEST_DATABASE_URL" =~ @(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?/ ]]; then
   echo "Refusing non-local database URL. Use a disposable localhost PostgreSQL/Supabase database." >&2
   exit 2
 fi
 
 # Verify the actor can both register releases and revoke keys, and that the key
 # is active and scoped to this exact project before any test writes occur.
-fixture_check="$(psql "$FT_TEST_DATABASE_URL" -X -At -v ON_ERROR_STOP=1 \\
-  -v org="$FT_TEST_ORG_ID" -v project="$FT_TEST_PROJECT_ID" \\
-  -v actor="$FT_TEST_ACTOR_ID" -v key="$FT_TEST_KEY_ID" \\
+fixture_check="$(psql "$FT_TEST_DATABASE_URL" -X -At -v ON_ERROR_STOP=1 \
+  -v org="$FT_TEST_ORG_ID" -v project="$FT_TEST_PROJECT_ID" \
+  -v actor="$FT_TEST_ACTOR_ID" -v key="$FT_TEST_KEY_ID" \
   -v key_fp="$FT_TEST_KEY_FINGERPRINT" <<'SQL'
 select
   (select count(*) from public.organization_memberships
