@@ -172,8 +172,11 @@ rm -f "$output_file"
 
 # A failed registration must leave no release row behind.
 remaining="$(psql "$FT_TEST_DATABASE_URL" -X -At -v ON_ERROR_STOP=1 \
-  -v org="$FT_TEST_ORG_ID" -v version="$version_two" \
-  -c "select count(*) from public.releases where organization_id=:'org'::uuid and version=:'version';" 2>/dev/null || true)"
+  -v org="$FT_TEST_ORG_ID" -v version="$version_two" <<'SQL'
+select count(*) from public.releases
+where organization_id=:'org'::uuid and version=:'version';
+SQL
+)"
 if [[ "$remaining" != "0" ]]; then
   echo "FAIL: rejected registration left a release row (count=$remaining)" >&2
   exit 1
