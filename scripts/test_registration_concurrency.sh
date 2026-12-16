@@ -29,6 +29,33 @@ done
 [[ "$FT_TEST_SIGNATURE_SHA256" =~ $hash_re ]] || { echo "FT_TEST_SIGNATURE_SHA256 must be 64 hex characters" >&2; exit 2; }
 [[ "$FT_TEST_KEY_FINGERPRINT" =~ $fp_re ]] || { echo "FT_TEST_KEY_FINGERPRINT must be 16 hex characters" >&2; exit 2; }
 
+# Refuse remote database URLs: this destructive test is for localhost only.
+if [[ ! "$FT_TEST_DATABASE_URL" =~ @(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?/ ]]; then
+  echo "Refusing non-local database URL. Use a disposable localhost PostgreSQL/Supabase database." >&2
+  exit 2
+fi
+
+# Verify the actor can both register releases and revoke keys, and that the key
+# is active and scoped to this exact project before any test writes occur.
+fixture_check="$(psql "$FT_TEST_DATABASE_URL" -X -At -v ON_ERROR_STOP=1 \\
+  -v org="$FT_TEST_ORG_ID" -v project="$FT_TEST_PROJECT_ID" \\
+  -v actor="$FT_TEST_ACTOR_ID" -v key="$FT_TEST_KEY_ID" \\
+  -v key_fp="$FT_TEST_KEY_FINGERPRINT" <<'SQL'
+select
+  (select count(*) from public.organization_memberships
+   where organization_id=:'org'::uuid and user_id=:'actor'::uuid
+     and role in ('owner','admin'))::text || ':' ||
+  (select count(*) from public.signing_keys
+   where id=:'key'::uuid and organization_id=:'org'::uuid
+     and project_id=:'project'::uuid and key_fingerprint=lower(:'key_fp')
+     and algorithm='Ed25519' and status='active')::text;
+SQL
+)"
+if [[ "$fixture_check" != "1:1" ]]; then
+  echo "Fixture check failed: require one owner/admin membership and one active project-scoped Ed25519 key (got $fixture_check)." >&2
+  exit 2
+fi
+
 run_registration() {
   local version="$1"
   local artifact="$2"
@@ -133,11 +160,11 @@ begin;
 set local role authenticated;
 select set_config('request.jwt.claim.role','authenticated',true);
 select set_config('request.jwt.claim.sub', :'actor', true);
-update public.signing_keys
-set status='revoked', revoked_at=clock_timestamp(),
-    revoked_reason='Disposable concurrency regression test',
-    valid_until=clock_timestamp()
-where id=:'key'::uuid and organization_id=:'org'::uuid and status='active';
+select public.revoke_signing_key(
+  :'org'::uuid,
+  :'key'::uuid,
+  'Disposable concurrency regression test'
+);
 select pg_sleep(5);
 commit;
 SQL
