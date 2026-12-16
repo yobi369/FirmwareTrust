@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# End-to-end concurrency regression for trusted release registration.
+# Requires a disposable local Supabase/PostgreSQL database with all branch migrations applied.
+# Never point this script at production.
+set -euo pipefail
+
+required=(FT_TEST_DATABASE_URL FT_TEST_ORG_ID FT_TEST_PROJECT_ID FT_TEST_ACTOR_ID FT_TEST_KEY_ID FT_TEST_KEY_FINGERPRINT FT_TEST_ARTIFACT_SHA256 FT_TEST_MANIFEST_SHA256 FT_TEST_SIGNATURE_SHA256)
+for name in "${required[@]}"; do
+  if [[ -z "${!name:-}" ]]; then
+    printf 'Missing required environment variable: %s\n' "$name" >&2
+    exit 2
+  fi
+done
+
+for bin in psql date; do
+  command -v "$bin" >/dev/null 2>&1 || { echo "Missing required command: $bin" >&2; exit 2; }
+done
+
+# Keep identifiers and hashes in psql variables; validate UUIDs and fixed-length digests
+# before interpolating anything into the test.
+uuid_re='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
+hash_re='^[0-9a-fA-F]{64}$'
+fp_re='^[0-9a-fA-F]{16}$'
+for name in FT_TEST_ORG_ID FT_TEST_PROJECT_ID FT_TEST_ACTOR_ID FT_TEST_KEY_ID; do
+  [[ "${!name}" =~ $uuid_re ]] || { echo "$name must be a UUID" >&2; exit 2; }
+done
+[[ "$FT_TEST_ARTIFACT_SHA256" =~ $hash_re ]] || { echo "FT_TEST_ARTIFACT_SHA256 must be 64 hex characters" >&2; exit 2; }
+[[ "$FT_TEST_MANIFEST_SHA256" =~ $hash_re ]] || { echo "FT_TEST_MANIFEST_SHA256 must be 64 hex characters" >&2; exit 2; }
+[[ "$FT_TEST_SIGNATURE_SHA256" =~ $hash_re ]] || { echo "FT_TEST_SIGNATURE_SHA256 must be 64 hex characters" >&2; exit 2; }
+[[ "$FT_TEST_KEY_FINGERPRINT" =~ $fp_re ]] || { echo "FT_TEST_KEY_FINGERPRINT must be 16 hex characters" >&2; exit 2; }
+
+run_registration() {
+  local version="$1"
+  local artifact="$2"
+  local output_file="$3"
+  psql "$FT_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+    -v org="$FT_TEST_ORG_ID" -v project="$FT_TEST_PROJECT_ID" \
+    -v actor="$FT_TEST_ACTOR_ID" -v key_fp="$FT_TEST_KEY_FINGERPRINT" \
+    -v artifact_sha="$FT_TEST_ARTIFACT_SHA256" \
+    -v manifest_sha="$FT_TEST_MANIFEST_SHA256" \
+    -v signature_sha="$FT_TEST_SIGNATURE_SHA256" \
+    -v version="$version" -v artifact="$artifact" >"$output_file" 2>&1 <<'SQL'
+begin;
+set local role service_role;
+select set_config('request.jwt.claim.role','service_role',true);
+select public.register_verified_release(
+  :'org'::uuid,
+  :'project'::uuid,
+  :'version',
+  :'artifact',
+  lower(:'artifact_sha'),
+  jsonb_build_object(
+    'trust_registry', jsonb_build_object(
+      'provider','firmwaretrust',
+      'organization_id', :'org',
+      'project_id', :'project'
+    ),
+    'signature', jsonb_build_object(
+      'algorithm','Ed25519',
+      'key_id', lower(:'key_fp'),
+      'value','Y29uY3VycmVuY3ktdGVzdA=='
+    ),
+    'artifact', jsonb_build_object(
+      'filename', :'artifact',
+      'digest_algorithm','sha256',
+      'digest', lower(:'artifact_sha'),
+      'size_bytes', 1
+    )
+  ),
+  :'actor'::uuid,
+  lower(:'key_fp'),
+  lower(:'manifest_sha'),
+  lower(:'signature_sha')
+);
+commit;
+SQL
+}
+
+wait_for_lock_and_check() {
+  local label="$1"
+  local version="$2"
+  local artifact="$3"
+  local output_file
+  output_file="$(mktemp)"
+  local started=$SECONDS
+  run_registration "$version" "$artifact" "$output_file" &
+  local pid=$!
+  wait "$pid"
+  local elapsed=$((SECONDS-started))
+  if (( elapsed < 4 )); then
+    cat "$output_file" >&2
+    rm -f "$output_file"
+    echo "FAIL: $label registration did not visibly wait for the 5-second lock (elapsed ${elapsed}s)" >&2
+    return 1
+  fi
+  if ! grep -q '"attestation_created": true' "$output_file"; then
+    cat "$output_file" >&2
+    rm -f "$output_file"
+    echo "FAIL: $label registration did not return a successful attestation" >&2
+    return 1
+  fi
+  rm -f "$output_file"
+  echo "PASS: $label registration waited for the lock and committed (elapsed ${elapsed}s)"
+}
+
+echo "Safety check: this test writes releases and may revoke the supplied disposable key."
+echo "Database host: $(psql "$FT_TEST_DATABASE_URL" -X -Atqc 'select inet_server_addr()' 2>/dev/null || true)"
+echo "Use only a disposable local database and test organization."
+
+# Test 1: registration must wait while its membership authority row is locked.
+version_one="concurrency-membership-$(date +%s)"
+artifact_one="concurrency-membership.bin"
+psql "$FT_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+  -v org="$FT_TEST_ORG_ID" -v actor="$FT_TEST_ACTOR_ID" >/dev/null <<'SQL' &
+begin;
+select organization_id from public.organization_memberships
+where organization_id=:'org'::uuid and user_id=:'actor'::uuid
+for update;
+select pg_sleep(5);
+commit;
+SQL
+lock_pid=$!
+sleep 1
+wait_for_lock_and_check "membership-lock" "$version_one" "$artifact_one"
+wait "$lock_pid"
+
+# Test 2: if revocation commits while registration waits for the signing-key row,
+# the trigger must re-check status and reject the registration atomically.
+psql "$FT_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+  -v org="$FT_TEST_ORG_ID" -v actor="$FT_TEST_ACTOR_ID" \
+  -v key="$FT_TEST_KEY_ID" >/dev/null <<'SQL' &
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.role','authenticated',true);
+select set_config('request.jwt.claim.sub', :'actor', true);
+update public.signing_keys
+set status='revoked', revoked_at=clock_timestamp(),
+    revoked_reason='Disposable concurrency regression test',
+    valid_until=clock_timestamp()
+where id=:'key'::uuid and organization_id=:'org'::uuid and status='active';
+select pg_sleep(5);
+commit;
+SQL
+lock_pid=$!
+sleep 1
+version_two="concurrency-revocation-$(date +%s)"
+artifact_two="concurrency-revocation.bin"
+output_file="$(mktemp)"
+started=$SECONDS
+if run_registration "$version_two" "$artifact_two" "$output_file"; then
+  cat "$output_file" >&2
+  rm -f "$output_file"
+  wait "$lock_pid"
+  echo "FAIL: registration succeeded despite concurrent key revocation" >&2
+  exit 1
+fi
+elapsed=$((SECONDS-started))
+wait "$lock_pid"
+if (( elapsed < 4 )); then
+  cat "$output_file" >&2
+  rm -f "$output_file"
+  echo "FAIL: registration did not wait for the key-row lock (elapsed ${elapsed}s)" >&2
+  exit 1
+fi
+if ! grep -q 'Signing key was not active at attestation time' "$output_file"; then
+  cat "$output_file" >&2
+  rm -f "$output_file"
+  echo "FAIL: registration failed for an unexpected reason" >&2
+  exit 1
+fi
+rm -f "$output_file"
+
+# A failed registration must leave no release row behind.
+remaining="$(psql "$FT_TEST_DATABASE_URL" -X -At -v ON_ERROR_STOP=1 \
+  -v org="$FT_TEST_ORG_ID" -v version="$version_two" \
+  -c "select count(*) from public.releases where organization_id=:'org'::uuid and version=:'version';" 2>/dev/null || true)"
+if [[ "$remaining" != "0" ]]; then
+  echo "FAIL: rejected registration left a release row (count=$remaining)" >&2
+  exit 1
+fi
+
+echo "PASS: key-revocation race waited, rejected registration, and rolled back the release row (elapsed ${elapsed}s)"
+echo "Both concurrency scenarios completed. The disposable signing key is now revoked."
