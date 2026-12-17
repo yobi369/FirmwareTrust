@@ -19,6 +19,9 @@ jobs:
       - name: Check out the feature branch
         uses: actions/checkout@v4
 
+      - name: Validate shell harness syntax
+        run: bash -n scripts/setup_concurrency_fixture.sh scripts/test_registration_concurrency.sh
+
       - name: Set up Supabase CLI
         uses: supabase/setup-cli@v1
         with:
