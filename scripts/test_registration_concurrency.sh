@@ -171,7 +171,7 @@ begin;
 select organization_id from public.organization_memberships
 where organization_id=:'org'::uuid and user_id=:'actor'::uuid
 for update;
-\\echo FT_MEMBERSHIP_LOCK_READY
+\echo FT_MEMBERSHIP_LOCK_READY
 select pg_sleep(5);
 commit;
 SQL
@@ -196,7 +196,7 @@ select public.revoke_signing_key(
   :'key'::uuid,
   'Disposable concurrency regression test'
 );
-\\echo FT_KEY_REVOCATION_LOCK_READY
+\echo FT_KEY_REVOCATION_LOCK_READY
 select pg_sleep(5);
 commit;
 SQL
