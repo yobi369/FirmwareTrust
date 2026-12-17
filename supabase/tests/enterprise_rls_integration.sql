@@ -475,6 +475,30 @@ begin
     raise exception 'FAIL: revocation not persisted';
   end if;
 
+  -- A revoked key must not create a new trusted release attestation.
+  set local role service_role;
+  perform set_config('request.jwt.claim.role','service_role',true);
+  begin
+    perform public.register_verified_release(
+      org_a,project_a,'0.0.4','revoked-key.bin',repeat('d',64),
+      jsonb_build_object(
+        'trust_registry',jsonb_build_object('provider','firmwaretrust','organization_id',org_a::text,'project_id',project_a::text),
+        'signature',jsonb_build_object('algorithm','Ed25519','key_id',fp_b,'value','c2lnbmF0dXJl'),
+        'artifact',jsonb_build_object('filename','revoked-key.bin','digest_algorithm','sha256','digest',repeat('d',64),'size_bytes',1)
+      ),
+      owner_id,fp_b,repeat('4',64),repeat('5',64)
+    );
+    raise exception 'FAIL: revoked signing key created a release attestation';
+  exception when raise_exception then
+    if sqlerrm like 'FAIL:%' then raise; end if;
+    if sqlerrm not like '%Signing key was not active at attestation time%' then raise; end if;
+  end;
+  set local role authenticated;
+  perform set_config('request.jwt.claim.role','authenticated',true);
+  if exists(select 1 from public.releases where organization_id=org_a and version='0.0.4') then
+    raise exception 'FAIL: release row survived rejected revoked-key attestation';
+  end if;
+
   perform set_config('request.jwt.claim.sub',developer_id::text,true);
 
   insert into public.vulnerability_findings(organization_id,sbom_id,component_id,advisory_id,source,severity,summary)
