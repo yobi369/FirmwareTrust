@@ -2,14 +2,17 @@
 alter table public.api_tokens
   add column if not exists project_ids uuid[] not null default '{}'::uuid[];
 
+-- This migration follows an earlier API-token migration that may already
+-- have created these constraints. Drop them explicitly before recreating so a
+-- clean replay of the full migration history is deterministic.
 alter table public.api_tokens
+  drop constraint if exists api_tokens_scopes_valid,
   add constraint api_tokens_scopes_valid
   check (
     cardinality(scopes) between 1 and 5
     and scopes <@ array['releases:write','releases:read','sboms:write','keys:read','audit:read']::text[]
-  );
-
-alter table public.api_tokens
+  ),
+  drop constraint if exists api_tokens_project_ids_bounded,
   add constraint api_tokens_project_ids_bounded
   check (cardinality(project_ids) <= 100);
 
