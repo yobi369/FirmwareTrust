@@ -145,7 +145,10 @@ while the first session holds the relevant row lock.
 
 It requires a disposable local database with the branch migrations applied, a
 disposable organization/project, an owner actor, and a **project-scoped active
-Ed25519 test key**. The harness performs two cases:
+Ed25519 test key**. Before starting each registration attempt, the harness waits
+for a readiness marker emitted only after the lock-holder session has acquired
+the membership or signing-key lock. This avoids relying on a fixed startup delay
+that could race with a slow local database connection. The harness performs two cases:
 
 1. It locks the actor's membership row, then registers a release. Registration must
    wait and then commit with an attestation.
