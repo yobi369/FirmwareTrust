@@ -162,7 +162,9 @@ echo "Safety check: this test writes releases and may revoke the supplied dispos
 echo "Database host: $(psql "$FT_TEST_DATABASE_URL" -X -Atqc 'select inet_server_addr()' 2>/dev/null || true)"
 echo "Use only a disposable local database and test organization."
 
-# Test 1: registration must wait while its membership authority row is locked.
+# Test 1: a concurrent membership downgrade must serialize with registration.
+# The harness uses the disposable database owner to model an already-authorized
+# membership change; production authorization is covered by the RLS integration tests.
 version_one="concurrency-membership-$(date +%s)"
 artifact_one="concurrency-membership.bin"
 membership_lock_output="$(mktemp)"
@@ -171,18 +173,57 @@ rm -f "$membership_lock_marker"
 psql "$FT_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
   -v org="$FT_TEST_ORG_ID" -v actor="$FT_TEST_ACTOR_ID" >"$membership_lock_output" 2>&1 <<SQL &
 begin;
-select organization_id from public.organization_memberships
-where organization_id=:'org'::uuid and user_id=:'actor'::uuid
-for update;
+update public.organization_memberships
+set role='viewer'
+where organization_id=:'org'::uuid and user_id=:'actor'::uuid;
 \! touch "$membership_lock_marker"
 select pg_sleep(5);
 commit;
 SQL
 lock_pid=$!
-wait_for_marker "membership" "$membership_lock_output" "$lock_pid" "$membership_lock_marker"
-wait_for_lock_and_check "membership-lock" "$version_one" "$artifact_one"
+wait_for_marker "membership-downgrade" "$membership_lock_output" "$lock_pid" "$membership_lock_marker"
+membership_output="$(mktemp)"
+started=$SECONDS
+if run_registration "$version_one" "$artifact_one" "$membership_output"; then
+  cat "$membership_output" >&2
+  rm -f "$membership_output"
+  wait "$lock_pid"
+  echo "FAIL: registration succeeded after the actor membership was downgraded" >&2
+  exit 1
+fi
+elapsed=$((SECONDS-started))
 wait "$lock_pid"
 rm -f "$membership_lock_output" "$membership_lock_marker"
+if (( elapsed < 4 )); then
+  cat "$membership_output" >&2
+  rm -f "$membership_output"
+  echo "FAIL: registration did not wait for the membership downgrade lock (elapsed \${elapsed}s)" >&2
+  exit 1
+fi
+if ! grep -q "Actor is not authorized to register releases in this organization" "$membership_output"; then
+  cat "$membership_output" >&2
+  rm -f "$membership_output"
+  echo "FAIL: membership race rejected registration for an unexpected reason" >&2
+  exit 1
+fi
+rm -f "$membership_output"
+remaining="$(psql "$FT_TEST_DATABASE_URL" -X -At -v ON_ERROR_STOP=1 \
+  -v org="$FT_TEST_ORG_ID" -v version="$version_one" <<'SQL'
+select count(*) from public.releases
+where organization_id=:'org'::uuid and version=:'version';
+SQL
+)"
+if [[ "$remaining" != "0" ]]; then
+  echo "FAIL: rejected membership registration left a release row (count=$remaining)" >&2
+  exit 1
+fi
+echo "PASS: membership downgrade committed first; registration waited, rejected the actor, and rolled back (elapsed \${elapsed}s)"
+# Restore the actor for the independent signing-key revocation scenario.
+psql "$FT_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+  -v org="$FT_TEST_ORG_ID" -v actor="$FT_TEST_ACTOR_ID" <<'SQL'
+update public.organization_memberships set role='owner'
+where organization_id=:'org'::uuid and user_id=:'actor'::uuid;
+SQL
 
 # Test 2: if revocation commits while registration waits for the signing-key row,
 # the trigger must re-check status and reject the registration atomically.
