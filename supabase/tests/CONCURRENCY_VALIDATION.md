@@ -7,9 +7,11 @@ creates synthetic fixtures and an ephemeral Ed25519 key, runs both end-to-end
 registration races, and discards the stack. It requires no Supabase project,
 production connection string, repository secret, or committed credential.
 
-Run it from **Actions → Disposable PostgreSQL concurrency validation → Run workflow**
-while viewing this feature branch. GitHub Actions usage limits still apply; the
-workflow is manual-only so it does not run on every push or pull request.
+To run it before this workflow is present on the default branch, add the label
+`run-disposable-db-concurrency` to PR #2. That label is the manual opt-in trigger;
+ordinary pushes and pull-request updates do not start the database job. The
+`workflow_dispatch` trigger is also retained for later use once the workflow is
+available from the default branch. GitHub Actions usage limits still apply.
 
 The local manual instructions below remain available for a developer who already
 has a disposable local Supabase environment.
