@@ -44,6 +44,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate concurrency harness shell syntax
+        run: bash -n scripts/setup_concurrency_fixture.sh scripts/test_registration_concurrency.sh
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
