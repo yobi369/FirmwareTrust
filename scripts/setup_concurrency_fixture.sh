@@ -5,7 +5,7 @@ set -euo pipefail
 
 : "${FT_TEST_DATABASE_URL:?Set FT_TEST_DATABASE_URL to the disposable local Supabase DB URL}"
 
-if [[ ! "$FT_TEST_DATABASE_URL" =~ @(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?/ ]]; then
+if [[ ! "$FT_TEST_DATABASE_URL" =~ @(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?/ ]]; then
   echo "Refusing fixture creation against a non-local database URL." >&2
   return 2 2>/dev/null || exit 2
 fi
