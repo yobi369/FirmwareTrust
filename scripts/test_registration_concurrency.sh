@@ -107,12 +107,12 @@ wait_for_marker() {
   local label="$1"
   local output_file="$2"
   local pid="$3"
-  local marker="$4"
+  local marker_file="$4"
 
-  # Wait until psql confirms it has acquired the lock, not for an arbitrary
-  # delay that could expire before a slow connection reaches the SQL statement.
+  # The psql \! command creates a file only after the preceding lock statement
+  # has returned. Unlike redirected stdout, this signal is not subject to stdio buffering.
   for _ in {1..75}; do
-    if grep -q "$marker" "$output_file"; then
+    if [[ -e "$marker_file" ]]; then
       return 0
     fi
     if ! kill -0 "$pid" 2>/dev/null; then
@@ -127,6 +127,7 @@ wait_for_marker() {
   echo "FAIL: timed out waiting for $label lock-holder readiness marker" >&2
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
+  rm -f "$marker_file"
   return 1
 }
 
@@ -165,28 +166,32 @@ echo "Use only a disposable local database and test organization."
 version_one="concurrency-membership-$(date +%s)"
 artifact_one="concurrency-membership.bin"
 membership_lock_output="$(mktemp)"
+membership_lock_marker="$(mktemp)"
+rm -f "$membership_lock_marker"
 psql "$FT_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
-  -v org="$FT_TEST_ORG_ID" -v actor="$FT_TEST_ACTOR_ID" >"$membership_lock_output" 2>&1 <<'SQL' &
+  -v org="$FT_TEST_ORG_ID" -v actor="$FT_TEST_ACTOR_ID" >"$membership_lock_output" 2>&1 <<SQL &
 begin;
 select organization_id from public.organization_memberships
 where organization_id=:'org'::uuid and user_id=:'actor'::uuid
 for update;
-\echo FT_MEMBERSHIP_LOCK_READY
+\! touch "$membership_lock_marker"
 select pg_sleep(5);
 commit;
 SQL
 lock_pid=$!
-wait_for_marker "membership" "$membership_lock_output" "$lock_pid" "FT_MEMBERSHIP_LOCK_READY"
+wait_for_marker "membership" "$membership_lock_output" "$lock_pid" "$membership_lock_marker"
 wait_for_lock_and_check "membership-lock" "$version_one" "$artifact_one"
 wait "$lock_pid"
-rm -f "$membership_lock_output"
+rm -f "$membership_lock_output" "$membership_lock_marker"
 
 # Test 2: if revocation commits while registration waits for the signing-key row,
 # the trigger must re-check status and reject the registration atomically.
 key_lock_output="$(mktemp)"
+key_lock_marker="$(mktemp)"
+rm -f "$key_lock_marker"
 psql "$FT_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
   -v org="$FT_TEST_ORG_ID" -v actor="$FT_TEST_ACTOR_ID" \
-  -v key="$FT_TEST_KEY_ID" >"$key_lock_output" 2>&1 <<'SQL' &
+  -v key="$FT_TEST_KEY_ID" >"$key_lock_output" 2>&1 <<SQL &
 begin;
 set local role authenticated;
 select set_config('request.jwt.claim.role','authenticated',true);
@@ -196,12 +201,12 @@ select public.revoke_signing_key(
   :'key'::uuid,
   'Disposable concurrency regression test'
 );
-\echo FT_KEY_REVOCATION_LOCK_READY
+\! touch "$key_lock_marker"
 select pg_sleep(5);
 commit;
 SQL
 lock_pid=$!
-wait_for_marker "key-revocation" "$key_lock_output" "$lock_pid" "FT_KEY_REVOCATION_LOCK_READY"
+wait_for_marker "key-revocation" "$key_lock_output" "$lock_pid" "$key_lock_marker"
 version_two="concurrency-revocation-$(date +%s)"
 artifact_two="concurrency-revocation.bin"
 output_file="$(mktemp)"
@@ -215,7 +220,7 @@ if run_registration "$version_two" "$artifact_two" "$output_file"; then
 fi
 elapsed=$((SECONDS-started))
 wait "$lock_pid"
-rm -f "$key_lock_output"
+rm -f "$key_lock_output" "$key_lock_marker"
 if (( elapsed < 4 )); then
   cat "$output_file" >&2
   rm -f "$output_file"
