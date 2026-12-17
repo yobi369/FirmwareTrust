@@ -197,7 +197,7 @@ rm -f "$membership_lock_output" "$membership_lock_marker"
 if (( elapsed < 4 )); then
   cat "$membership_output" >&2
   rm -f "$membership_output"
-  echo "FAIL: registration did not wait for the membership downgrade lock (elapsed \${elapsed}s)" >&2
+  echo "FAIL: registration did not wait for the membership downgrade lock (elapsed ${elapsed}s)" >&2
   exit 1
 fi
 if ! grep -q "Actor is not authorized to register releases in this organization" "$membership_output"; then
@@ -217,7 +217,7 @@ if [[ "$remaining" != "0" ]]; then
   echo "FAIL: rejected membership registration left a release row (count=$remaining)" >&2
   exit 1
 fi
-echo "PASS: membership downgrade committed first; registration waited, rejected the actor, and rolled back (elapsed \${elapsed}s)"
+echo "PASS: membership downgrade committed first; registration waited, rejected the actor, and rolled back (elapsed ${elapsed}s)"
 # Restore the actor for the independent signing-key revocation scenario.
 psql "$FT_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
   -v org="$FT_TEST_ORG_ID" -v actor="$FT_TEST_ACTOR_ID" <<'SQL'
