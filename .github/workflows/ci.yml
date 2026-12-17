@@ -5,6 +5,12 @@ on:
     branches: [main, feature/enterprise-platform-foundation]
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_disposable_concurrency:
+        description: "Start an isolated local Supabase database and run both release-registration concurrency scenarios"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,3 +51,59 @@ jobs:
         run: deno test supabase/functions/ingest-sbom/sbom_test.ts supabase/functions/register-release/verification_test.ts supabase/functions/register-release/api_tokens_test.ts supabase/functions/_shared/api_tokens_test.ts
       - name: Type-check Supabase Edge Functions
         run: deno check supabase/functions/key-status/index.ts supabase/functions/register-release/index.ts supabase/functions/api-gateway/index.ts supabase/functions/ingest-sbom/index.ts
+
+  disposable-concurrency:
+    name: Disposable PostgreSQL concurrency validation
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_disposable_concurrency }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out the selected feature branch
+        uses: actions/checkout@v4
+
+      - name: Validate shell harness syntax
+        run: bash -n scripts/setup_concurrency_fixture.sh scripts/test_registration_concurrency.sh
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Verify runner Docker
+        run: docker info
+
+      - name: Start isolated local Supabase stack
+        run: supabase start -x studio,inbucket,edge-runtime,logflare,vector
+
+      - name: Apply feature-branch migrations to disposable database
+        run: supabase db reset --local
+
+      - name: Create disposable tenant and ephemeral Ed25519 key
+        shell: bash
+        run: |
+          set -euo pipefail
+          DB_URL="$(supabase status -o env | sed -n 's/^DB_URL=//p' | tr -d '"')"
+          if [[ -z "$DB_URL" ]]; then
+            echo "Supabase CLI did not report DB_URL; refusing to continue." >&2
+            exit 1
+          fi
+          export FT_TEST_DATABASE_URL="$DB_URL"
+          source scripts/setup_concurrency_fixture.sh
+          {
+            printf 'FT_TEST_DATABASE_URL=%s\n' "$FT_TEST_DATABASE_URL"
+            printf 'FT_TEST_ORG_ID=%s\n' "$FT_TEST_ORG_ID"
+            printf 'FT_TEST_PROJECT_ID=%s\n' "$FT_TEST_PROJECT_ID"
+            printf 'FT_TEST_ACTOR_ID=%s\n' "$FT_TEST_ACTOR_ID"
+            printf 'FT_TEST_KEY_ID=%s\n' "$FT_TEST_KEY_ID"
+            printf 'FT_TEST_KEY_FINGERPRINT=%s\n' "$FT_TEST_KEY_FINGERPRINT"
+            printf 'FT_TEST_ARTIFACT_SHA256=%s\n' "$FT_TEST_ARTIFACT_SHA256"
+            printf 'FT_TEST_MANIFEST_SHA256=%s\n' "$FT_TEST_MANIFEST_SHA256"
+            printf 'FT_TEST_SIGNATURE_SHA256=%s\n' "$FT_TEST_SIGNATURE_SHA256"
+          } >> "$GITHUB_ENV"
+
+      - name: Run both actual two-session concurrency scenarios
+        run: bash scripts/test_registration_concurrency.sh
+
+      - name: Stop and discard disposable database
+        if: always()
+        run: supabase stop --no-backup || true
