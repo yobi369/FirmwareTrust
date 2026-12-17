@@ -75,7 +75,7 @@ jobs:
         run: docker info
 
       - name: Start isolated local Supabase stack
-        run: supabase start -x studio,inbucket,edge-runtime,logflare,vector
+        run: supabase start -x studio,mailpit,edge-runtime,logflare,vector
 
       - name: Apply feature-branch migrations to disposable database
         run: supabase db reset --local
