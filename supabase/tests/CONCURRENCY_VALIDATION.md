@@ -1,17 +1,19 @@
 # Two-session concurrency validation (zero-cost)
 
-The repository now includes a **manual, isolated GitHub Actions workflow** at
-`.github/workflows/disposable-postgres-concurrency.yml`. It starts a disposable local
-Supabase stack on a GitHub-hosted runner, applies the feature-branch migrations,
-creates synthetic fixtures and an ephemeral Ed25519 key, runs both end-to-end
-registration races, and discards the stack. It requires no Supabase project,
-production connection string, repository secret, or committed credential.
+The repository includes an opt-in database job inside the existing `.github/workflows/ci.yml`
+workflow. This reuses the already-registered CI workflow, avoiding a separate
+workflow that GitHub would not expose until it existed on the default branch.
 
-To run it before this workflow is present on the default branch, add the label
-`run-disposable-db-concurrency` to PR #2. That label is the manual opt-in trigger;
-ordinary pushes and pull-request updates do not start the database job. The
-`workflow_dispatch` trigger is also retained for later use once the workflow is
-available from the default branch. GitHub Actions usage limits still apply.
+To run it, open **Actions → CI → Run workflow**, select
+`feature/atomic-release-registration-locks`, enable
+**run_disposable_concurrency**, and start the workflow. The normal CI jobs also
+run; the disposable database job runs only when that checkbox is enabled. It
+starts local Supabase on the GitHub-hosted runner, applies the selected branch's
+migrations, creates synthetic fixtures and a temporary Ed25519 key, runs both
+registration races, and discards the database. It requires no Supabase project,
+production connection string, repository secret, or committed credential.
+GitHub Actions usage limits apply, so do not dispatch it unless you intend to
+spend the runner minutes.
 
 The local manual instructions below remain available for a developer who already
 has a disposable local Supabase environment.
