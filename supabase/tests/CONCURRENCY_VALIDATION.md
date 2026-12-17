@@ -14,7 +14,7 @@ workflow is manual-only so it does not run on every push or pull request.
 The local manual instructions below remain available for a developer who already
 has a disposable local Supabase environment.
 
-# Two-session concurrency validation (zero-cost)
+## Local manual validation
 
 This runbook checks the PostgreSQL row-lock behavior added by
 `20261215000400_lock_release_registration_authority.sql` without creating a hosted
