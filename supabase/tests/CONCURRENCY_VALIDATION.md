@@ -1,5 +1,21 @@
 # Two-session concurrency validation (zero-cost)
 
+The repository now includes a **manual, isolated GitHub Actions workflow** at
+`.github/workflows/disposable-postgres-concurrency.yml`. It starts a disposable local
+Supabase stack on a GitHub-hosted runner, applies the feature-branch migrations,
+creates synthetic fixtures and an ephemeral Ed25519 key, runs both end-to-end
+registration races, and discards the stack. It requires no Supabase project,
+production connection string, repository secret, or committed credential.
+
+Run it from **Actions → Disposable PostgreSQL concurrency validation → Run workflow**
+while viewing this feature branch. GitHub Actions usage limits still apply; the
+workflow is manual-only so it does not run on every push or pull request.
+
+The local manual instructions below remain available for a developer who already
+has a disposable local Supabase environment.
+
+# Two-session concurrency validation (zero-cost)
+
 This runbook checks the PostgreSQL row-lock behavior added by
 `20261215000400_lock_release_registration_authority.sql` without creating a hosted
 Supabase branch. It requires an existing **disposable local PostgreSQL/Supabase database**
