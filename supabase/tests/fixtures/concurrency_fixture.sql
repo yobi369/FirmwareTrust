@@ -22,6 +22,9 @@ values (
 )
 on conflict (id) do nothing;
 
+select set_config('request.jwt.claim.role', 'authenticated', true);
+select set_config('request.jwt.claim.sub', 'f1000000-0000-4000-8000-000000000001', true);
+
 insert into public.organization_memberships(organization_id, user_id, role)
 values (
   'f2000000-0000-4000-8000-000000000001',
@@ -40,9 +43,6 @@ values (
   'f1000000-0000-4000-8000-000000000001'
 )
 on conflict (id) do nothing;
-
-select set_config('request.jwt.claim.role', 'authenticated', true);
-select set_config('request.jwt.claim.sub', 'f1000000-0000-4000-8000-000000000001', true);
 
 insert into public.signing_keys(
   id, organization_id, project_id, key_fingerprint, algorithm,
